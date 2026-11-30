@@ -34,11 +34,6 @@
 # You can optionally enable HDR by setting `GS_HDR=1`, and also set `GS_ITM=1`
 # to tone-map SDR content.
 #
-# Additionally this includes a `LD_PRELOAD` fix, where I would get frame drops
-# some time into a game when using gamescope, see this issue for more details:
-#
-# -  https://github.com/ValveSoftware/Source-1-Games/issues/5785
-#
 # Requirements:
 # - gamescope
 # - steam
@@ -57,6 +52,7 @@
 set -euo pipefail
 
 gs_args=(
+  --backend wayland          # X11 backend has no HDR support — force it
   -W 3840 -H 2160
   --nested-refresh 120
   --fullscreen
@@ -65,17 +61,23 @@ gs_args=(
   --mangoapp
 )
 
-# LD_PRELOAD is cleared for gamescope, restored for the game
-game_env=(LD_PRELOAD="${LD_PRELOAD:-}")
+game_env=()
 
 if [[ ${GS_HDR:-0} == 1 ]]; then
   gs_args+=(--hdr-enabled)
-  game_env+=(DXVK_HDR=1 PROTON_ENABLE_HDR=1)
 
-    # inverse tone mapping: fake HDR for SDR-only games
-    if [[ ${GS_ITM:-0} == 1 ]]; then
-      gs_args+=(--hdr-itm-enable --hdr-itm-target-nits "${GS_ITM_NITS:-1000}")
-    fi
+  # gamescope owns the HDR swapchain. Proton/DXVK only need to be told
+  # they're allowed to negotiate one; no wayland driver needed.
+  game_env+=(PROTON_ENABLE_HDR=1 DXVK_HDR=1)
+
+  # inverse tone mapping: fake HDR for SDR-only games
+  if [[ ${GS_ITM:-0} == 1 ]]; then
+    gs_args+=(
+      --hdr-itm-enabled
+      --hdr-itm-sdr-nits "${GS_ITM_SDR_NITS:-100}"
+      --hdr-itm-target-nits "${GS_ITM_NITS:-1000}"
+    )
+  fi
 fi
 
-exec env -u LD_PRELOAD gamescope "${gs_args[@]}" -- env "${game_env[@]}" "$@"
+exec gamescope "${gs_args[@]}" -- env "${game_env[@]}" gamemoderun "$@"
